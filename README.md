@@ -1,141 +1,407 @@
 # miband6-kit
 
-Kit em Python (+ um sketch ESP32) para usar a **Mi Band 6 como periférico BLE programável**: FC ao vivo, eventos, vibração, notificações, controle remoto do PC e ponte com Home Assistant, **sem depender do celular**.
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)
+![Plataformas](https://img.shields.io/badge/plataformas-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)
+![Testado na Mi Band 6 real](https://img.shields.io/badge/testado-Mi%20Band%206%20real-brightgreen.svg)
 
-A lógica de protocolo foi portada do [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (AGPL-3.0), incluindo a autenticação nova de 2021 (ECDH B-163 + sessão AES), que os projetos Python antigos não implementam.
+Use a **Mi Band 6 como controle e sensor do seu computador, sem precisar do celular.**
 
-## O que já foi verificado (e o que não foi)
+Esta é uma biblioteca Python com ferramentas prontas, construída sobre BLE ([bleak](https://github.com/hbldh/bleak)). Ela implementa a **autenticação Huami de 2021**, com ECDH B-163 e sessão AES. A maioria dos projetos Python antigos não implementa essa autenticação, e por isso não conecta nos firmwares atuais.
 
-| Parte | Como foi verificada |
-| --- | --- |
-| ECDH B-163 (`miband6/ecdh_b163.py`) | Bytes idênticos ao `ECDH_B163.java` original do Gadgetbridge e à biblioteca `cryptography` (curva SECT163R2) |
-| Codificador chunked 2021 cifrado | Saída idêntica à classe Java `Huami2021ChunkedEncoder` em 24 combinações de MTU/tamanho/cifra |
-| Fluxo completo (auth 2021 e clássica, notificação, música, eventos, vibração, bateria, relógio) | Contra uma pulseira simulada (`tests/test_client_mock.py`) |
-| **Na Mi Band 6 real** (fw V1.0.6.20, hw V0.82.18.3, Windows 11, bleak 3.1) | Veja a tabela abaixo |
+- 🎵 **Controle de mídia:** os botões da tela de música controlam o PC, e a pulseira mostra o nome da faixa que está tocando.
+- 🤚 **Gestos com o pulso**, pelo acelerômetro bruto:
+  - flick para trocar de faixa;
+  - chacoalhar para play/pause;
+  - **volume pelo braço**, sem clicar em nada.
+- 🖥️ **Ícone na bandeja do Windows:** liga, desliga e troca de modo com um clique.
+- ❤️ **Frequência cardíaca ao vivo**, eventos, notificações, bateria e relógio.
+- 🏠 **Ponte MQTT para o Home Assistant**, com descoberta automática.
+- 🧪 Protocolo verificado byte a byte contra o Gadgetbridge, e gestos calibrados com gravações reais.
 
-### Resultados numa Mi Band 6 real
+> Projeto não oficial, sem relação com Xiaomi, Huami ou Zepp. Use por sua conta e risco.
 
-| Comando | Resultado |
-| --- | --- |
-| `scan` | ✅ Anuncia "Mi Smart Band 6" com o serviço `FEE0`, **só quando o Bluetooth do celular está desligado** |
-| `info` / auth | ✅ `auto` escolhe a auth 2021 e ela passa de primeira (`10 04 01` → `10 05 01`). O firmware vem da Software Revision `0x2A28` (não há `0x2A26`) |
-| relógio | ✅ Acertado ao conectar via `0x2A2B` (dentro do `FEE0`); a pulseira aceita e lê de volta |
-| `notify` | ✅ A pulseira confirma no `0x0020` com `10 00 80 01 01` e a mensagem entra na lista de notificações |
-| `vibrate` | ⚠️ Escrita aceita em `0x2A06`, mas a unidade testada não vibrava nem com o próprio timer: não validado |
-| `hr` | ✅ Leituras em `0x2A37` uns 15 s depois de ligar (a primeira tentativa às vezes vem vazia: espere o sensor achar o pulso) |
-| `events` | ✅ Botões de música (`fe00`…`fe04`, `fee1`) e "Encontrar celular" (`08`/`0f`). O estado de música vai cifrado e a pulseira responde `…c3 01…` |
-| `raw-probe --variant zepp` | ✅ **Stream bruto funciona**: acelerômetro, PPG e carimbos de tempo, ~25 Hz (seção 3) |
-| `raw-probe --variant mb2` | ❌ A pulseira responde `10 02 04` ao `02` e não manda dados |
-| Sketch ESP32 | Escrito para NimBLE-Arduino 1.4.x; **não compilado aqui** |
+---
 
-## 1. Preparação (uma vez)
+## Sumário
 
-1. **Pegue a auth key.** Pareie a pulseira com o Zepp Life uma vez e rode o [huami-token](https://codeberg.org/argrento/huami-token):
-   ```bash
-   git clone https://codeberg.org/argrento/huami-token && cd huami-token
-   uv pip install -e .        # ou: pip install -e .
-   huami-token --method amazfit --email SEU_EMAIL --password 'SUA_SENHA' --bt_keys
-   ```
-   Copie o `Key` (32 caracteres hex, sem o `0x`) do aparelho com `Active: Yes`. **Não desparee no app oficial**, isso invalida a chave.
+- [Compatibilidade e status](#compatibilidade-e-status)
+- [Instalação](#instalação)
+- [Início rápido](#início-rápido)
+- [Ferramentas](#ferramentas)
+- [Gestos e volume pelo braço](#gestos-e-volume-pelo-braço)
+- [Usando como biblioteca](#usando-como-biblioteca)
+- [Notas de protocolo](#notas-de-protocolo)
+- [Testes](#testes)
+- [Solução de problemas](#solução-de-problemas)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Contribuindo](#contribuindo)
+- [Créditos e licença](#créditos-e-licença)
 
-   > ⚠️ **Omita `--password`** (ele pergunta a senha sem mostrar) e **não compartilhe a saída**: a versão 0.8.0 loga em DEBUG a requisição de login com a **senha em texto puro**, além dos tokens de acesso. Feche ou limpe o terminal depois (`Clear-History; Clear-Host` no PowerShell).
-2. **Guarde a chave fora do código:**
-   ```bash
-   echo "0123456789abcdef0123456789abcdef" > ~/.miband6_key && chmod 600 ~/.miband6_key
-   ```
-   No Windows (PowerShell): `Set-Content -Path "$HOME\.miband6_key" -Value "SUA_CHAVE" -NoNewline -Encoding ascii`.
-   (ou use `--key` ou a variável `MIBAND_AUTH_KEY`). Nunca faça commit dela.
-3. **Instale as dependências** (Python 3.9+):
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. **Libere a pulseira.** Só um aparelho controla a pulseira por vez: desligue o Bluetooth do celular, ou force a parada do Zepp Life/Gadgetbridge, antes de usar o kit no PC.
+---
 
-Funciona em Windows 10+, Linux (BlueZ) e macOS. No macOS o "endereço" é um UUID que o `scan` mostra.
+## Compatibilidade e status
 
-## 2. Ferramentas
+Testado numa **Mi Band 6 real** com:
+- firmware V1.0.6.20 e hardware V0.82.18.3;
+- Windows 11, Python 3.12 e bleak 3.1.
 
-### `tools/mb6.py`: canivete
+| Recurso | Status | Observações |
+| --- | :---: | --- |
+| Scan e conexão | ✅ | A pulseira só anuncia quando **não** está conectada ao celular |
+| Autenticação 2021 (ECDH + AES) | ✅ | Escolhida automaticamente. A autenticação clássica continua disponível |
+| Acertar o relógio | ✅ | Feito automaticamente ao conectar, pela característica `0x2A2B` |
+| Notificações | ✅ | Confirmadas pela pulseira e listadas nela |
+| Frequência cardíaca | ✅ | Leituras começam em cerca de 15 s |
+| Botões da tela de música | ✅ | Play, pause, próxima, anterior e volume |
+| Nome da faixa na pulseira | ✅ | Vem do Windows Media Controls |
+| Acelerômetro bruto (~26 Hz) | ✅ | Usado pelos gestos. A pulseira para o stream a cada ~72 s, e o kit religa sozinho |
+| Gestos (flick, chacoalho, volume pelo braço) | ✅ | Calibrados com o pulso esquerdo |
+| Vibração | ⚠️ | O comando é aceito, mas a unidade testada não vibrava nem com o próprio timer |
+| Sketch ESP32 | ⚠️ | Escrito para NimBLE-Arduino 1.4.x, mas ainda não compilado |
+
+Funciona em Windows 10+, Linux (BlueZ) e macOS. No macOS, o "endereço" da pulseira é um UUID, que o comando `scan` mostra.
+
+---
+
+## Instalação
+
 ```bash
-python tools/mb6.py scan                         # acha a pulseira e o endereço
-python tools/mb6.py -v info                      # firmware, protocolo usado, bateria
-python tools/mb6.py vibrate --pulses 3
+git clone https://github.com/Reuel737/miband6-kit.git
+cd miband6-kit
+python -m venv .venv
+# Windows: .venv\Scripts\activate      Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+As dependências obrigatórias são só `bleak` e `pycryptodome`. As outras são opcionais:
+
+| Dependência | Usada por |
+| --- | --- |
+| `pynput` | Teclas e mídia no PC |
+| `paho-mqtt` | Ponte com o Home Assistant |
+| `pystray` e `pillow` | Ícone na bandeja |
+| `winrt-Windows.Media.Control` | Nome da faixa tocando, só no Windows |
+
+### Obtendo a auth key
+
+A pulseira exige uma chave de 16 bytes, que é criada quando ela é pareada com o app oficial.
+
+1. Pareie a pulseira uma vez com o **Zepp Life**.
+2. Extraia a chave com o [huami-token](https://codeberg.org/argrento/huami-token):
+   ```bash
+   huami-token --method amazfit --email SEU_EMAIL --bt_keys
+   ```
+   Copie o campo `Key` (32 caracteres hex, sem `0x`) do aparelho marcado com `Active: Yes`.
+3. Guarde a chave **fora do repositório**:
+   ```bash
+   # Linux/macOS
+   echo "SUA_CHAVE" > ~/.miband6_key && chmod 600 ~/.miband6_key
+   ```
+   ```powershell
+   # Windows
+   Set-Content -Path "$HOME\.miband6_key" -Value "SUA_CHAVE" -NoNewline -Encoding ascii
+   ```
+   Você também pode passar a chave com `--key` ou pela variável `MIBAND_AUTH_KEY`.
+
+> [!WARNING]
+> - **Não passe `--password` na linha de comando.** Sem ele, o huami-token pede a senha sem mostrá-la na tela.
+> - **Não compartilhe a saída do huami-token.** A versão 0.8.0 registra em DEBUG a requisição de login com a **senha em texto puro**, junto com os tokens de acesso. Limpe o terminal depois.
+> - **Não desparee a pulseira no app oficial**, porque isso invalida a chave.
+
+---
+
+## Início rápido
+
+Desligue o Bluetooth do celular (só um aparelho controla a pulseira por vez) e rode:
+
+```bash
+python tools/mb6.py scan          # acha a pulseira
+python tools/mb6.py -v info       # firmware, autenticação usada, bateria
 python tools/mb6.py notify "CI" "Build quebrou na main"
-python tools/mb6.py hr --seconds 300 --csv fc.csv
-python tools/mb6.py events                       # mostra cada toque na tela de música, sono, etc.
-python tools/mb6.py steps
-python tools/mb6.py -v raw-probe --variant zepp  # EXPERIMENTAL: acelerômetro bruto
+python tools/mb6.py hr --seconds 60
 ```
-Se a auth automática falhar, force `--auth 2021` ou `--auth classic`.
 
-Ao conectar, o kit acerta o relógio da pulseira com a hora do PC (como o Gadgetbridge faz), porque sem o celular ninguém mais acerta. Para não mexer no relógio, use `--no-time-sync` (ou `MiBand6(..., sync_time=False)` no código).
+No Windows, para usar no dia a dia:
 
-### `tools/remote.py`: a pulseira como controle do PC (sem celular)
-```bash
-python tools/remote.py slides     # próxima/anterior = setas; play = tela preta
-python tools/remote.py media      # teclas de mídia e volume do sistema
-python tools/remote.py macro --config macros.json
-```
-No modo **macro**, anterior/próxima escolhem um slot e o nome dele aparece na pulseira como "título da música". Play executa o slot (tecla, comando ou requisição HTTP) e a pulseira vibra para confirmar. Comece com `cp macros.example.json macros.json` e edite.
-
-### `tools/tray.py`: ícone na bandeja do Windows
-O mesmo controle remoto, mas como ícone na área "Mostrar ícones ocultos", sem janela de console:
 ```powershell
 .\.venv\Scripts\pythonw.exe tools\tray.py
 ```
-Botão direito no ícone: **Ligar/Desligar** (o clique esquerdo também alterna), **Modo** (Mídia, Mídia + gestos, Slides, Macros) e **Conectar ao abrir**.
 
-No modo **Mídia + gestos** (também `python tools/remote.py gestos`) o acelerômetro fica ligado e, além dos botões da tela de música:
-- **flick do pulso** (girar rápido e voltar) p/ direita = próxima, p/ esquerda = anterior; **chacoalhar** = play/pause;
-- **volume pelo braço, sem clicar**: levante o antebraço (mão p/ cima) e tombe-o p/ a direita (sobe) ou p/ a esquerda (desce), como limpador de para-brisa; abaixe para sair.
+O comando acima abre o ícone da bandeja. Com ele ligado, abra a **tela de música** na pulseira.
 
-Calibrado com duas gravações reais (pulseira no pulso esquerdo) em `tests/data/`: estalar o dedo, digitar e levantar o braço não disparam gestos. A pulseira desliga o stream sozinha a cada ~72 s; o kit religa na hora (fica <1 s sem dados). Gasta mais bateria da pulseira. Cores: cinza = desligado, laranja = procurando, verde = conectado. Enquanto está ligado, a pulseira não fala com o celular: use **Desligar** para devolvê-la. Lembra o último modo em `~/.miband6_tray.json` e grava o log em `~/miband6_tray.log`. Para abrir com o Windows, ponha um atalho para o comando acima em `shell:startup`.
+---
+
+## Ferramentas
+
+### `tools/mb6.py`: linha de comando
+
+```bash
+python tools/mb6.py scan
+python tools/mb6.py -v info
+python tools/mb6.py vibrate --pulses 3
+python tools/mb6.py notify "Título" "Mensagem"
+python tools/mb6.py hr --seconds 300 --csv fc.csv
+python tools/mb6.py events                       # mostra cada toque na tela de música
+python tools/mb6.py steps
+python tools/mb6.py -v raw-probe --variant zepp  # stream bruto do acelerômetro
+```
+
+Opções globais:
+
+| Opção | Efeito |
+| --- | --- |
+| `--auth auto`, `--auth 2021` ou `--auth classic` | Escolhe a autenticação |
+| `--address` | Conecta num endereço específico |
+| `--key` | Passa a auth key |
+| `--no-time-sync` | Não acerta o relógio da pulseira |
+
+### `tools/tray.py`: ícone na bandeja do Windows
+
+O controle remoto fica na área de ícones ocultos, sem janela de console.
+
+- **Clique esquerdo:** liga ou desliga.
+- **Clique direito:**
+  - **Modo:** Mídia, Mídia + gestos, Slides ou Macros;
+  - **Conectar ao abrir**;
+  - **Abrir log**.
+- **Cor do ícone:** cinza = desligado, laranja = procurando, verde = conectado.
+
+O app lembra o último modo em `~/.miband6_tray.json` e grava o log em `~/miband6_tray.log`. Para abrir com o Windows, crie um atalho para o comando em `shell:startup`.
+
+Enquanto o app está ligado, a pulseira não fala com o celular. Use **Desligar** para devolvê-la ao celular.
+
+### `tools/remote.py`: a pulseira como controle remoto
+
+```bash
+python tools/remote.py media      # teclas de mídia e volume; nome da faixa na pulseira
+python tools/remote.py gestos     # mídia + gestos do pulso (veja abaixo)
+python tools/remote.py slides     # anterior/próxima = setas; play = tela preta
+python tools/remote.py macro --config macros.json
+```
+
+No modo **macro**:
+- anterior e próxima escolhem um slot, e o nome do slot aparece na pulseira como título da música;
+- play executa o slot, que pode ser uma tecla, um comando ou uma requisição HTTP.
+
+Comece copiando `macros.example.json` para `macros.json`.
 
 ### `tools/mqtt_bridge.py`: Home Assistant
+
 ```bash
 python tools/mqtt_bridge.py --broker 192.168.0.10 --user ha --password '...'
 ```
-Cria sozinho no HA os sensores de FC e bateria e um gatilho de dispositivo para os eventos. Para mandar coisas para a pulseira, publique em `miband6/notify` (`{"title":"Porta","body":"Campainha"}`) ou em `miband6/vibrate` (`3`). Exemplos em `examples/home_assistant.yaml`.
 
-### `tools/hr_broadcast.py`: FC sem auth key
-Ligue o compartilhamento de FC no app oficial e rode `python tools/hr_broadcast.py --csv fc.csv`.
+A ponte cria sozinha, no Home Assistant, os sensores de frequência cardíaca e bateria e um gatilho de dispositivo para os botões. Para falar com a pulseira, publique:
+- em `miband6/notify`, com `{"title": "Porta", "body": "Campainha"}`;
+- ou em `miband6/vibrate`, com `3`.
 
-### `tools/slide_server.py`: caminho via celular
-Para quem prefere manter a pulseira no Gadgetbridge/Notify: o Tasker chama `http://IP_DO_PC:8765/key/right?token=SEGREDO`.
-```bash
-python tools/slide_server.py --token SEGREDO
+Há exemplos em [`examples/home_assistant.yaml`](examples/home_assistant.yaml).
+
+### Outras
+
+| Ferramenta | Para quê |
+| --- | --- |
+| `tools/hr_broadcast.py` | Lê a frequência cardíaca **sem auth key**, pelo broadcast que o app oficial permite ligar |
+| `tools/slide_server.py` | Servidor HTTP para quem mantém a pulseira no celular: Tasker ou Gadgetbridge chamam `/key/right?token=...` |
+| `esp32/hr_display/` | Um ESP32 lê o broadcast de frequência cardíaca, pisca um LED a cada batimento e pode chamar um webhook |
+
+---
+
+## Gestos e volume pelo braço
+
+No modo **Mídia + gestos**, o kit liga o acelerômetro bruto da pulseira e reconhece estes movimentos:
+
+| Movimento | Ação |
+| --- | --- |
+| **Flick** do pulso para a direita (girar rápido e voltar) | Próxima faixa |
+| **Flick** para a esquerda | Faixa anterior |
+| **Chacoalhar** a mão | Play/pause |
+| **Levantar o antebraço** (mão para cima) e **tombá-lo** para a direita ou para a esquerda, como um limpador de para-brisa | Sobe ou desce o volume. Quanto mais tombado, mais rápido. Abaixe o braço para sair |
+
+**Como a detecção foi calibrada:** o detector ([`miband6/motion.py`](miband6/motion.py)) usa só o acelerômetro, porque a Mi Band 6 não expõe giroscópio. Ele foi calibrado com três gravações reais, feitas com a pulseira no pulso esquerdo, que estão em [`tests/data/`](tests/data):
+- **estalar os dedos, digitar, usar o mouse, levantar o braço e pegar um copo não disparam gestos**;
+- cada chacoalho gera um único evento, mesmo os leves ou feitos com o braço levantado;
+- enquanto o volume pelo braço está ativo, os flicks ficam desligados, para não confundir os dois.
+
+**Bateria:** o stream bruto gasta mais bateria da pulseira do que o modo **Mídia**.
+
+---
+
+## Usando como biblioteca
+
+```python
+import asyncio
+from miband6 import MiBand6, find_band, load_key
+
+async def main():
+    dev = await find_band()                      # ou find_band(address="AA:BB:...")
+    band = MiBand6(dev, load_key(), on_event=lambda ev: print("evento:", ev))
+    await band.connect()                         # autentica e acerta o relógio
+    try:
+        print(await band.info())
+        await band.notify("Olá", "Vindo do Python")
+        await band.set_music(True, track="Minha faixa", artist="Artista")
+        await band.start_heart_rate(lambda bpm: print("FC:", bpm))
+        await asyncio.sleep(30)
+        await band.stop_heart_rate()
+    finally:
+        await band.disconnect()
+
+asyncio.run(main())
 ```
 
-### `esp32/hr_display/`
-O ESP32 lê o broadcast de FC, pisca um LED a cada batimento, mantém o LED aceso acima de um limite e pode postar em um webhook do HA.
+Para gestos, alimente um `MotionTracker` com as amostras do acelerômetro:
 
-## 3. Experimento: acelerômetro bruto
+```python
+from miband6.motion import MotionTracker
 
-Os UUIDs 0x0001/0x0002 (controle e dados de sensor bruto) existem no protocolo Huami desde a Mi Band 2. O Gadgetbridge usa esta sequência para ligar o stream nas pulseiras Zepp OS: `01 03 19` → `01 03 00 00 00 19` → `02` (parar: `03`).
+tracker = MotionTracker()
 
-**Na Mi Band 6 (fw V1.0.6.20) a variante `zepp` funciona.** A pulseira responde `10 01 03 02` e `10 01 01 02` aos dois primeiros comandos e, depois do `02`, manda na 0x0002 três tipos de pacote intercalados:
+def on_raw(pkt):
+    if pkt["type"] == "accel":
+        for x, y, z in pkt["samples"]:
+            for gesture in tracker.feed(x, y, z):    # "flick_right", "flick_left", "shake"
+                print(gesture)
 
-| Tipo | Conteúdo (`parse_raw_sensor`) | Observado |
+await band.probe_raw_sensor(on_raw, variant="zepp", keep_alive=True)
+```
+
+Principais métodos de `MiBand6`:
+- `connect` e `disconnect`;
+- `info` e `battery`;
+- `notify`;
+- `vibrate` e `vibrate_pattern`;
+- `set_music`;
+- `set_time` e `get_time`;
+- `start_heart_rate` e `stop_heart_rate`;
+- `realtime_steps`;
+- `probe_raw_sensor` e `stop_raw_sensor`.
+
+---
+
+## Notas de protocolo
+
+Esta seção registra o que foi observado na Mi Band 6 com firmware V1.0.6.20. Pode ser útil para outros projetos.
+
+<details>
+<summary><b>Autenticação e canais</b></summary>
+
+- **Autenticação 2021:** ECDH na curva B-163 (sect163r2), seguido de uma chave de sessão AES. Ela trafega pelo canal *chunked* `0x0016`/`0x0017`, no endpoint `0x0082`. A sequência bem-sucedida é `10 04 01` e depois `10 05 01`.
+- **Notificações:** vão pelo canal chunked antigo `0x0020`, tipo 0, sem cifra. A pulseira confirma com `10 00 80 01 01 00 00`.
+- **Estado de música:** vai cifrado pelo endpoint `0x0090`.
+- **Firmware:** não existe a característica `0x2A26`. A versão vem da Software Revision `0x2A28`.
+</details>
+
+<details>
+<summary><b>Relógio (<code>0x2A2B</code>, dentro do serviço <code>FEE0</code>)</b></summary>
+
+São 11 bytes, nesta ordem:
+- ano (LE);
+- mês, dia, hora, minuto, segundo;
+- dia da semana (1 = segunda);
+- fração;
+- ajuste;
+- fuso em quartos de hora (int8).
+
+Sem o celular, ninguém mais acerta o relógio da pulseira, por isso o kit faz isso ao conectar.
+</details>
+
+<details>
+<summary><b>Eventos (<code>0x0010</code>)</b></summary>
+
+| Bytes | Evento |
+| --- | --- |
+| `fe00` / `fe01` | play / pause |
+| `fe03` / `fe04` | próxima / anterior |
+| `fe05` / `fe06` | volume + / − |
+| `fee1` | tela de música fechada |
+| `08` / `0f` | encontrar celular |
+
+Segurar um botão não gera nenhum evento extra, então não há como fazer "segurar para repetir".
+</details>
+
+<details>
+<summary><b>Sensor bruto (<code>0x0001</code> controle, <code>0x0002</code> dados)</b></summary>
+
+- **Ligar:** `01 03 19`, depois `01 03 00 00 00 19`, depois `02`. A pulseira responde `10 01 03 02` e `10 01 01 02`. **Parar:** `03`.
+- **Pacotes na `0x0002`:**
+
+| Tipo | Conteúdo | Observado |
 | --- | --- | --- |
-| `00` `accel` | x, y, z int16 LE, 10–11 amostras por pacote | parado, o módulo dá ~4160 (≈ 1 g na escala ±4100) |
-| `01` `ppg` (provável) | uint16 LE, 16 amostras por pacote | o nível salta (~0x4E.. → ~0x9D..), como um ajuste de ganho do LED |
-| `07` `timestamp` | índice, sensor (`accel`/`ppg`), uint32 LE em ms | ~400 ms por pacote de accel e ~648 ms por pacote de PPG, ou seja, ~25 Hz (`0x19` no comando) |
+| `00` accel | x, y, z em int16 LE, ~10 amostras por pacote | 1 g ≈ 4100, cerca de 26 Hz |
+| `01` PPG (provável) | uint16 LE, 16 amostras por pacote | Saltos de nível, como um ajuste de ganho do LED |
+| `07` timestamp | índice, sensor, uint32 LE em ms | — |
 
-A variante `mb2` (`01 01 19` → `02`) é recusada (`10 02 04`). Com o accel você já tem dados para reconhecer gestos; o tipo `01` ainda precisa ser confirmado como PPG.
+- **Fim do stream:** a pulseira encerra o stream sozinha cerca de **72 s** depois de ligado e manda `10 02 07`.
+  - Reenviar só o `02` derruba o stream, e a resposta é `10 02 04`.
+  - Religar a sequência completa depois do `10 02 07` funciona. É o que o `keep_alive=True` faz.
+- **Variante da Mi Band 2:** `01 01 19` seguido de `02` é recusada com `10 02 04`.
+</details>
 
-## 4. Problemas comuns
+---
+
+## Testes
+
+```bash
+python tests/test_ecdh.py          # ECDH B-163 contra a biblioteca cryptography (pip install cryptography)
+python tests/test_client_mock.py   # fluxo completo contra uma pulseira simulada
+python tests/test_motion.py        # gestos e volume contra as gravações reais
+```
+
+`tests/cross_check_java_*.py` comparam a saída com as classes Java originais do Gadgetbridge. Para isso, elas precisam do Gadgetbridge compilado localmente.
+
+---
+
+## Solução de problemas
 
 | Sintoma | Causa provável |
 | --- | --- |
-| `Pulseira não encontrada` / `scan` vazio | Ela ainda está conectada ao celular (desligue o Bluetooth dele), ou o Bluetooth do PC está desligado |
-| Notificação não aparece na tela nem vibra, mas está na lista | A pulseira está em "não perturbe"/modo sono ou com a vibração desligada. Teste com o timer da própria pulseira: se ele não vibrar, não é o kit |
-| Relógio da pulseira errado | Sem o celular ninguém acerta a hora; o kit acerta ao conectar (a menos que use `--no-time-sync`) |
-| `hr` sem leituras | O sensor leva ~15 s para começar; aperte a pulseira no pulso e rode de novo |
-| `auth ... recusada` | Chave errada, ou a pulseira foi despareada no app oficial depois de você extrair a chave |
-| Conecta mas os botões de música não geram eventos | A tela de música só responde se houver "faixa tocando": o `events`/`remote` envia isso. Feche e abra a tela de música na pulseira |
-| A pulseira mostra "atualize o app" | Ela espera o protocolo 2021: use `--auth 2021` |
-| Linux: erro de permissão | Rode com um usuário no grupo `bluetooth` ou dê `setcap` ao Python |
+| `scan` vazio ou "pulseira não encontrada" | A pulseira ainda está conectada ao celular (desligue o Bluetooth dele), ou o Bluetooth do PC está desligado |
+| `auth ... recusada` | A chave está errada, ou a pulseira foi despareada no app oficial depois que você extraiu a chave |
+| A pulseira pede "atualize o app" | Ela espera a autenticação 2021. Use `--auth 2021` |
+| A notificação entra na lista mas não aparece nem vibra | A pulseira está em "não perturbe" ou modo sono, ou com a vibração desligada. Teste com o timer da própria pulseira |
+| `hr` não mostra leituras | O sensor leva cerca de 15 s para começar. Ajuste a pulseira no pulso e rode de novo |
+| Os botões de música não fazem nada | Feche e abra a tela de música na pulseira com o kit conectado |
+| Os gestos param depois de ~1 min | A pulseira encerra o stream a cada 72 s. Confira no log se aparece "religando" |
+| Gestos disparando sem querer | Os gestos foram calibrados no pulso esquerdo. Ajuste os limites de `MotionTracker` ou abra uma issue com uma gravação |
+| Erro de permissão no Linux | Use um usuário do grupo `bluetooth` ou dê `setcap` ao Python |
 
-## Licença
+---
 
-AGPL-3.0, por ser trabalho derivado do Gadgetbridge. Projeto não oficial, sem relação com Xiaomi ou Huami. Use por sua conta e risco.
+## Estrutura do projeto
+
+```text
+miband6/
+  client.py        cliente BLE assíncrono (MiBand6, find_band, load_key)
+  protocol.py      UUIDs, codificadores e parsers
+  ecdh_b163.py     ECDH na curva B-163 em Python puro
+  motion.py        detector de gestos e volume pelo braço
+tools/             mb6 (CLI), remote, tray, mqtt_bridge, hr_broadcast, slide_server
+tests/             testes e gravações reais do acelerômetro (tests/data)
+examples/          configuração de exemplo do Home Assistant
+esp32/             sketch do ESP32 para o broadcast de frequência cardíaca
+assets/            ícone da bandeja
+```
+
+---
+
+## Contribuindo
+
+Issues e pull requests são bem-vindos, principalmente:
+- resultados em **outros firmwares** ou na **Mi Band 6 NFC**;
+- gravações de gestos com a pulseira no **pulso direito**. Anexe um CSV com as amostras `x,y,z` do acelerômetro, no formato de `tests/data/`;
+- confirmação do formato do pacote PPG (tipo `01`);
+- uma pista de por que a vibração não acontece em algumas unidades.
+
+Antes de abrir um PR, rode os três testes da seção [Testes](#testes). **Nunca** inclua a sua auth key ou a saída do huami-token.
+
+---
+
+## Créditos e licença
+
+- A lógica do protocolo foi portada do [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (AGPL-3.0), incluindo a autenticação 2021 e o codificador chunked.
+- A extração da chave usa o [huami-token](https://codeberg.org/argrento/huami-token).
+- A comunicação BLE é feita pelo [bleak](https://github.com/hbldh/bleak).
+
+Por ser trabalho derivado do Gadgetbridge, este projeto é distribuído sob a **[GNU AGPL-3.0](LICENSE)**.

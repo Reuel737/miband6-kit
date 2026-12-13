@@ -76,6 +76,29 @@ ALERT_MESSAGE = 1
 ALERT_PHONE_CALL = 2
 ALERT_VIBRATE_ONLY = 3
 
+# ---- Padroes de vibracao (chunked type 2, como no Gadgetbridge) -------------
+# Na Mi Band 6 (fw V1.0.6.20) o Alert Level 0x2A06 nao vibra (com confirmacao: "Request Not Supported");
+# o que vibra e o "testar padrao": 20 <tipo> <pares | 0x40 | 0x80 teste> <on,off em ms uint16 LE>...
+VIBRATION_APP_ALERTS = 0x00
+VIBRATION_INCOMING_CALL = 0x01
+VIBRATION_INCOMING_SMS = 0x02
+VIBRATION_GOAL = 0x04
+VIBRATION_ALARM = 0x05
+VIBRATION_IDLE_ALERTS = 0x06
+VIBRATION_EVENT_REMINDER = 0x08
+VIBRATION_FIND_BAND = 0x09
+CHUNKED_VIBRATION = 2
+
+
+def encode_vibration(on_off, kind: int = VIBRATION_APP_ALERTS, test: bool = True) -> bytes:
+    """on_off: duracoes em ms alternando ligado/desligado. test=True vibra na hora sem gravar o padrao;
+    test=False grava o padrao para aquele tipo de alerta."""
+    on_off = [max(0, min(0xFFFF, int(t))) for t in on_off]
+    if len(on_off) % 2:
+        on_off.append(0)
+    flag = (len(on_off) // 2) | 0x40 | (0x80 if test else 0)
+    return bytes([0x20, kind, flag]) + b"".join(struct.pack("<H", t) for t in on_off)
+
 # ---- Notificacoes ---------------------------------------------------------
 ALERT_CATEGORY_CUSTOM_HUAMI = 0xFA  # -6 em Java
 ALERT_CATEGORY_SMS = 0x05

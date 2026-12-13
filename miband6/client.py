@@ -190,17 +190,31 @@ class MiBand6:
             for chunk in P.chunk_old(type_, data):
                 await self._write(P.CHAR_CHUNKED, chunk, response=False)
 
-    async def vibrate(self, level: int = P.ALERT_VIBRATE_ONLY):
-        """Vibra pelo Immediate Alert (0x2A06). level: 1=mensagem, 2=chamada, 3=so vibrar."""
+    async def vibrate(self, pulses: int = 1, on_ms: int = 400, off_ms: int = 300):
+        """Vibra agora: `pulses` pulsos de on_ms, com off_ms entre eles."""
+        on_off = []
+        for i in range(max(1, pulses)):
+            on_off += [on_ms, off_ms if i < pulses - 1 else 0]
+        await self.vibrate_raw(on_off)
+
+    async def vibrate_raw(self, on_off, kind: int = P.VIBRATION_APP_ALERTS):
+        """Vibra uma sequencia ligado/desligado em ms (ate ~10 s), pelo "testar padrao" do Huami."""
+        log.debug("-> vibracao %s", list(on_off))
+        await self.write_chunked(P.CHUNKED_VIBRATION, P.encode_vibration(on_off, kind, test=True))
+
+    async def set_vibration_pattern(self, kind: int, on_off):
+        """Grava o padrao de vibracao de um tipo de alerta (P.VIBRATION_*) na pulseira."""
+        await self.write_chunked(P.CHUNKED_VIBRATION, P.encode_vibration(on_off, kind, test=False))
+
+    async def vibrate_alert_level(self, level: int = P.ALERT_VIBRATE_ONLY):
+        """Caminho antigo (Immediate Alert 0x2A06), para pulseiras mais velhas. Nao vibra na Mi Band 6."""
         svc = self.client.services.get_service(P.SVC_IMMEDIATE_ALERT)
         char = svc.get_characteristic(P.CHAR_ALERT_LEVEL) if svc else P.CHAR_ALERT_LEVEL
-        log.debug("-> alert %d", level)
         await self.client.write_gatt_char(char, bytes([level]), response=False)
 
     async def vibrate_pattern(self, pulses: int = 3, gap: float = 0.6):
-        for _ in range(pulses):
-            await self.vibrate(P.ALERT_VIBRATE_ONLY)
-            await asyncio.sleep(gap)
+        """Compatibilidade: pulsos de 0,4 s separados por `gap` s."""
+        await self.vibrate(pulses, 400, int(gap * 1000))
 
     async def notify(self, title: str, body: str, app: str = "PC", icon: int = P.ICON_APP_11):
         """Mostra uma notificacao de texto na tela."""

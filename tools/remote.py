@@ -203,7 +203,7 @@ async def main_async(args):
                 await band.vibrate()
             except Exception as e:  # noqa: BLE001
                 log.error("falha em %s: %s", slot["name"], e)
-                await band.vibrate_pattern(3, 0.3)
+                await band.vibrate(3, 200, 150)
             await show_slot()
 
     async def show_slot(force: bool = True):

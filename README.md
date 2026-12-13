@@ -9,6 +9,7 @@ Use a **Mi Band 6 como controle e sensor do seu computador, sem precisar do celu
 
 Esta é uma biblioteca Python com ferramentas prontas, construída sobre BLE ([bleak](https://github.com/hbldh/bleak)). Ela implementa a **autenticação Huami de 2021**, com ECDH B-163 e sessão AES. A maioria dos projetos Python antigos não implementa essa autenticação, e por isso não conecta nos firmwares atuais.
 
+- 📳 **Vibração sob demanda**, com pulsos e duração escolhidos.
 - 🎵 **Controle de mídia:** os botões da tela de música controlam o PC, e a pulseira mostra o nome da faixa que está tocando.
 - 🤚 **Gestos com o pulso**, pelo acelerômetro bruto:
   - flick para trocar de faixa;
@@ -51,13 +52,13 @@ Testado numa **Mi Band 6 real** com:
 | Scan e conexão | ✅ | A pulseira só anuncia quando **não** está conectada ao celular |
 | Autenticação 2021 (ECDH + AES) | ✅ | Escolhida automaticamente. A autenticação clássica continua disponível |
 | Acertar o relógio | ✅ | Feito automaticamente ao conectar, pela característica `0x2A2B` |
-| Notificações | ✅ | Confirmadas pela pulseira e listadas nela |
+| Notificações | ⚠️ | Confirmadas pela pulseira e listadas nela, mas na unidade testada não aparecem na tela nem vibram |
 | Frequência cardíaca | ✅ | Leituras começam em cerca de 15 s |
 | Botões da tela de música | ✅ | Play, pause, próxima, anterior e volume |
 | Nome da faixa na pulseira | ✅ | Vem do Windows Media Controls |
 | Acelerômetro bruto (~26 Hz) | ✅ | Usado pelos gestos. A pulseira para o stream a cada ~72 s, e o kit religa sozinho |
 | Gestos (flick, chacoalho, volume pelo braço) | ✅ | Calibrados com o pulso esquerdo |
-| Vibração | ⚠️ | O comando é aceito, mas a unidade testada não vibrava nem com o próprio timer |
+| Vibração | ✅ | Pelo comando de padrão de vibração do Huami. O Alert Level `0x2A06` não vibra na Mi Band 6 |
 | Sketch ESP32 | ⚠️ | Escrito para NimBLE-Arduino 1.4.x, mas ainda não compilado |
 
 Funciona em Windows 10+, Linux (BlueZ) e macOS. No macOS, o "endereço" da pulseira é um UUID, que o comando `scan` mostra.
@@ -241,6 +242,7 @@ async def main():
     try:
         print(await band.info())
         await band.notify("Olá", "Vindo do Python")
+        await band.vibrate(pulses=2)                 # ou band.vibrate_raw([800, 200, 300])
         await band.set_music(True, track="Minha faixa", artist="Artista")
         await band.start_heart_rate(lambda bpm: print("FC:", bpm))
         await asyncio.sleep(30)
@@ -271,7 +273,7 @@ Principais métodos de `MiBand6`:
 - `connect` e `disconnect`;
 - `info` e `battery`;
 - `notify`;
-- `vibrate` e `vibrate_pattern`;
+- `vibrate`, `vibrate_raw` e `set_vibration_pattern`;
 - `set_music`;
 - `set_time` e `get_time`;
 - `start_heart_rate` e `stop_heart_rate`;
@@ -319,6 +321,16 @@ Sem o celular, ninguém mais acerta o relógio da pulseira, por isso o kit faz i
 | `08` / `0f` | encontrar celular |
 
 Segurar um botão não gera nenhum evento extra, então não há como fazer "segurar para repetir".
+</details>
+
+<details>
+<summary><b>Vibração</b></summary>
+
+- O Immediate Alert (`0x2A06`), usado por pulseiras mais antigas, **não vibra** na Mi Band 6. Escrever com confirmação devolve `Request Not Supported`.
+- O que vibra é o **"testar padrão"**, enviado pelo canal chunked tipo 2: `20 <tipo> <pares | 0x40 | 0x80> <ligado, desligado em ms, uint16 LE>…`.
+  - Com o bit `0x80`, a pulseira vibra na hora e não grava nada.
+  - Sem o bit `0x80`, ela grava o padrão daquele tipo de alerta.
+- Tipos: `00` app, `01` chamada, `02` SMS, `04` meta, `05` alarme, `06` inatividade, `08` lembrete, `09` achar a pulseira.
 </details>
 
 <details>
@@ -392,7 +404,7 @@ Issues e pull requests são bem-vindos, principalmente:
 - resultados em **outros firmwares** ou na **Mi Band 6 NFC**;
 - gravações de gestos com a pulseira no **pulso direito**. Anexe um CSV com as amostras `x,y,z` do acelerômetro, no formato de `tests/data/`;
 - confirmação do formato do pacote PPG (tipo `01`);
-- uma pista de por que a vibração não acontece em algumas unidades.
+- uma pista de por que as notificações entram na lista mas não aparecem na tela nem vibram.
 
 Antes de abrir um PR, rode os três testes da seção [Testes](#testes). **Nunca** inclua a sua auth key ou a saída do huami-token.
 

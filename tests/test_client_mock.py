@@ -154,8 +154,11 @@ async def main():
     await asyncio.sleep(0.01)
     assert events[-1]["music"] == "next"
     # vibracao e bateria
-    await band.vibrate()
-    assert fake.writes[-1] == (P.CHAR_ALERT_LEVEL, bytes([3]))
+    await band.vibrate(2, 400, 300)
+    await asyncio.sleep(0)
+    t, payload = fake.received_2021[-1]
+    assert t == P.ENDPOINT_COMPAT and payload[:4] == bytes([0, 0, 0xC2, 0]), payload.hex()
+    assert payload[4:] == bytes.fromhex("2000c2" "9001" "2c01" "9001" "0000"), payload[4:].hex()
     assert (await band.battery())["level"] == 77
     # relogio: acertado sozinho ao conectar
     got = await band.get_time()

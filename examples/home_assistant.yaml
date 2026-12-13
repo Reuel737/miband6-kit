@@ -1,0 +1,38 @@
+# Exemplos de automacao para colar no Home Assistant (configuration.yaml ou editor YAML).
+
+# 1) Adormeceu -> apaga as luzes
+automation:
+  - alias: "Mi Band: adormeceu"
+    trigger:
+      - platform: mqtt
+        topic: miband6/event
+    condition:
+      - condition: template
+        value_template: "{{ trigger.payload_json.event == 'fell_asleep' }}"
+    action:
+      - service: light.turn_off
+        target: { entity_id: all }
+
+# 2) Campainha -> notificacao + 3 vibracoes na pulseira
+  - alias: "Mi Band: campainha"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.campainha
+        to: "on"
+    action:
+      - service: mqtt.publish
+        data: { topic: miband6/notify, payload: '{"title": "Porta", "body": "Tem alguem na campainha"}' }
+      - service: mqtt.publish
+        data: { topic: miband6/vibrate, payload: "3" }
+
+# 3) FC alta por 10 min -> luz mais quente
+  - alias: "Mi Band: FC alta"
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.mi_band_6_frequencia_cardiaca
+        above: 110
+        for: "00:10:00"
+    action:
+      - service: light.turn_on
+        target: { entity_id: light.escritorio }
+        data: { color_temp_kelvin: 2700, brightness_pct: 60 }

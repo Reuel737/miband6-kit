@@ -1,0 +1,8 @@
+__pycache__/
+.venv/
+venv/
+*.log
+*.csv
+!tests/data/*.csv
+.miband6_key
+macros.json

@@ -1,0 +1,8 @@
+bleak>=0.22
+pycryptodome>=3.18
+# opcionais
+pynput>=1.7        # tools/remote.py e tools/slide_server.py (teclas no PC)
+paho-mqtt>=2.0     # tools/mqtt_bridge.py (Home Assistant)
+pystray>=0.19     # tools/tray.py (icone na bandeja do Windows)
+pillow>=10        # tools/tray.py
+winrt-Windows.Media.Control  # tools/remote.py e tray.py: nome da musica tocando no Windows

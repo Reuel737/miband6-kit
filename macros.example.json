@@ -1,0 +1,7 @@
+[
+  {"name": "Proximo slide", "keys": ["right"]},
+  {"name": "Mutar mic", "keys": ["ctrl", "shift", "m"]},
+  {"name": "Bloquear PC", "shell": "loginctl lock-session"},
+  {"name": "Luz do quarto", "http": "http://homeassistant.local:8123/api/webhook/luz_quarto"},
+  {"name": "Abrir VS Code", "shell": "code"}
+]
